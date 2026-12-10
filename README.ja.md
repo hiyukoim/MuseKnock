@@ -90,6 +90,8 @@ unset MUSEKNOCK_ADMIN_TOKEN
 
 送信元の Webhook 設定で、同じ Worker の `/v1/hooks/custom` に `POST` を指定します。ヘッダーを `Authorization: Bearer YOUR_HOOK_TOKEN`、`Content-Type: application/json` とし、例えば `{"message":"ビルドが完了しました"}` を送ると受付 ID が返ります。配信状態は Muse で確認できます。通知元の停止やイベント種別の絞り込みには、設定リンクのブラウザ画面を使います。
 
+複数の部屋を使う場合は、先に設定リンクで各サイドチャットを名前付き登録します。その後、`/v1/hooks/custom?destination=ビルド通知` のように `destination` クエリへ登録名を指定できます。URL エンコードが必要な名前は送信クライアントにエンコードさせてください。省略時は従来どおり現在選択中の部屋へ送ります。未登録名は `404` となり、部屋IDを直接指定することはできません。受付後に設定を切り替えても、キュー済み通知は受付時に指定した部屋へ届きます。
+
 ## サービスを直接接続する
 
 Cloudflare で対象の Worker を開き、**Settings → Variables and Secrets** に利用するサービスの値を Secret として追加し、変更をデプロイします。登録する URL は、Worker の公開 HTTPS URL の末尾に下表のパスを付けたものです。各サービスは独自の方式で認証するため、`HOOK_TOKEN` は `/v1/hooks/custom` 用に保管します。

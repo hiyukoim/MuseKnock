@@ -6,6 +6,7 @@ export type HookEvent = Omit<Delivery, 'id'> & {
   parentId?: string
   messageId?: string
   coalesceKey?: string
+  destinationName?: string
 }
 type State = 'queued' | 'sending' | 'sent' | 'unknown' | 'suppressed' | 'expired'
 type Receipt =
@@ -13,6 +14,7 @@ type Receipt =
   | { invalidBreaker: true }
   | { limited: true }
   | { noDestination: true }
+  | { unknownDestination: true }
 type ReceiptReason = SuppressionReason | 'side_chat_missing' | 'message_retracted' | 'destination_changed'
 type Status = Omit<Delivery, 'text'> & { state: State; createdAt: number; reason?: ReceiptReason }
 type Rule = { source: string; paused: boolean; types: string[] }
@@ -229,8 +231,10 @@ export class DeliveryQueue {
         if (grouped) return { ...grouped, duplicate: true }
       }
 
-      const target = this.getActiveSideChat()
-      if (!target) return { noDestination: true }
+      const target = event.destinationName
+        ? this.getSideChat(event.destinationName)
+        : this.getActiveSideChat()
+      if (!target) return event.destinationName ? { unknownDestination: true } : { noDestination: true }
 
       const { count } = this.sql
         .exec<{

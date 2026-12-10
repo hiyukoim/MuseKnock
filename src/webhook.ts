@@ -47,6 +47,13 @@ async function decodeText(request: Request): Promise<string> {
 export const customWebhook: Handler<WorkerEnv> = async (c) => {
   const type = c.req.header('X-Event-Type') ?? 'notification'
   const key = c.req.header('Idempotency-Key') ?? crypto.randomUUID()
+  const destinationParams = new URL(c.req.url).searchParams.getAll('destination')
+  const destinationName = destinationParams[0]
+  const validDestinationName = (value: string) =>
+    /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._-]{0,63}$/u.test(value)
+  if (destinationParams.length > 1 || (destinationName !== undefined && !validDestinationName(destinationName))) {
+    return c.text('Invalid destination parameter', 400)
+  }
   if (!identifier.test(type) || !/^[!-~]{1,128}$/.test(key)) {
     return c.text('Invalid X-Event-Type or Idempotency-Key', 400)
   }
@@ -54,12 +61,17 @@ export const customWebhook: Handler<WorkerEnv> = async (c) => {
   if (!text.trim()) return c.text('Empty event', 400)
   if (new TextEncoder().encode(text).length > 32 * 1024) return c.text('Event too large', 413)
   const parentId = c.req.header('X-MuseKnock-Parent')?.toLowerCase()
-  const receipt = await inbox(c.env).enqueue({ source: 'custom', key, type, text, parentId })
+  // Scope custom idempotency to the named destination; same key may be used in different rooms.
+  const idempotencyKey = destinationName ? `${destinationName}:${key}` : key
+  const receipt = await inbox(c.env).enqueue({
+    source: 'custom', key: idempotencyKey, type, text, parentId, destinationName,
+  })
   if ('invalidBreaker' in receipt) return c.text('Correct CIRCUIT_BREAKER and retry', 503)
   if ('credentialStorageUnavailable' in receipt)
     return c.text('Credential storage is unavailable', 503)
   if ('missingDevice' in receipt) return c.text('Configure the Muse device first', 503)
   if ('noDestination' in receipt) return c.text('Register a destination side chat first', 503)
+  if ('unknownDestination' in receipt) return c.text('Unknown destination alias; register it in MuseKnock settings first', 404)
   if ('limited' in receipt) {
     c.header('Retry-After', '60')
     return c.text('Source rate limit reached', 429)

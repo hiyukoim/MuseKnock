@@ -46,6 +46,42 @@ test('a webhook is authenticated, validated and deduplicated', async (t) => {
   assert.equal((await post(hook, hookToken, 'plain text')).status, 202)
 })
 
+test('custom webhook can select a registered destination by name', async (t) => {
+  const worker = await startConfiguredWorker()
+  t.after(() => worker.close())
+  await worker.registerFixtureChat('alerts room', 'alert-room-session')
+  const post = (path: string) => fetch(new URL(path, worker.url), {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer HOOK_TOKEN-test',
+      'Content-Type': 'text/plain',
+      'Idempotency-Key': 'same-event',
+    },
+    body: 'hello',
+  })
+
+  const selected = await post('/v1/hooks/custom?destination=alerts%20room')
+  assert.equal(selected.status, 202)
+  const receipt = await selected.json() as { id: string; state: string }
+  assert.equal(receipt.state, 'queued')
+  assert.deepEqual(await worker.eventTargets(), [{ key: 'alerts room:same-event', sessionId: 'alert-room-session' }])
+
+  const unknown = await post('/v1/hooks/custom?destination=not-registered')
+  assert.equal(unknown.status, 404)
+  assert.match(await unknown.text(), /Unknown destination alias/)
+
+  const malformed = await post('/v1/hooks/custom?destination=alerts%20room&destination=Notifications')
+  assert.equal(malformed.status, 400)
+
+  // The same source key remains independently usable for the default room and selected room.
+  const defaultRoom = await post('/v1/hooks/custom')
+  assert.equal(defaultRoom.status, 202)
+  assert.deepEqual(await worker.eventTargets(), [
+    { key: 'alerts room:same-event', sessionId: 'alert-room-session' },
+    { key: 'same-event', sessionId: 'same-chat' },
+  ])
+})
+
 test('incomplete device configuration rejects a webhook before queuing it', async (t) => {
   const worker = await startWorker(undefined, { MUSE_REFRESH_TOKEN: '' })
   t.after(() => worker.close())

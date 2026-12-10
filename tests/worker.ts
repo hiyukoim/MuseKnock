@@ -26,9 +26,16 @@ export async function startWorker(
               }
               return new Response(null, { status: 204 })
             }
+            if (new URL(request.url).pathname === '/register-fixture-chat') {
+              const { name, sessionId, vmId } = await request.json()
+              this.queue.registerSideChat(name, sessionId, vmId)
+              return new Response(null, { status: 204 })
+            }
             if (new URL(request.url).pathname === '/alarm') return Response.json(await this.ctx.storage.getAlarm())
             if (request.method === 'GET') {
-              return Response.json(this.ctx.storage.sql.exec('SELECT key, type, state, text FROM events ORDER BY rowid').toArray())
+              const path = new URL(request.url).pathname
+              const query = path === '/event-targets' ? 'SELECT key, sessionId FROM events ORDER BY rowid' : 'SELECT key, type, state, text FROM events ORDER BY rowid'
+              return Response.json(this.ctx.storage.sql.exec(query).toArray())
             }
             this.queue.registerSideChat('Notifications', 'same-chat', await request.text())
             return new Response(null, { status: 204 })
@@ -78,6 +85,17 @@ export async function startWorker(
         const result = await stub.fetch('http://fixture.test')
         if (!result.ok) throw new Error(await result.text())
         return await result.json() as { key: string; type: string; state: string; text: string }[]
+      },
+      async eventTargets() {
+        const result = await stub.fetch('http://fixture.test/event-targets')
+        if (!result.ok) throw new Error(await result.text())
+        return await result.json() as { key: string; sessionId: string }[]
+      },
+      async registerFixtureChat(name: string, sessionId: string, vmId = 'local-vm') {
+        const result = await stub.fetch('http://fixture.test/register-fixture-chat', {
+          method: 'POST', body: JSON.stringify({ name, sessionId, vmId }),
+        })
+        if (!result.ok) throw new Error(await result.text())
       },
       async failCredentialWrites(count: number) {
         const result = await stub.fetch('http://fixture.test/fail-credential-writes', { method: 'POST', body: String(count) })
