@@ -32,6 +32,7 @@ export class Inbox extends DurableObject<MuseBindings> {
   private activePoll?: Promise<void>
   private credentialUpdates: Promise<void> = Promise.resolve()
   private browserUpdates: Promise<void> = Promise.resolve()
+  private verifiedChats = new Map<string, { vmId: string; until: number }>()
   private unsavedRotation?: { pairing: string; device: Awaited<ReturnType<typeof refreshMuseDevice>> }
 
   constructor(ctx: DurableObjectState, env: MuseBindings) {
@@ -370,9 +371,24 @@ export class Inbox extends DurableObject<MuseBindings> {
     })
   }
 
-  async enqueue(event: HookEvent) {
+  async enqueue(event: HookEvent & { sessionId?: string }) {
     if (!this.credentialStorageReady) return { credentialStorageUnavailable: true } as const
     if (!this.device || this.ctx.storage.kv.get(`rejected:${this.pairing}`)) return { missingDevice: true } as const
+    if (event.sessionId !== undefined) {
+      const { sessionId, ...rest } = event
+      const cacheKey = `${this.pairing}:${sessionId}`
+      const cached = this.verifiedChats.get(cacheKey)
+      let vmId = cached && cached.until > Date.now() ? cached.vmId : null
+      if (!vmId) {
+        const queue = this.queue
+        const verified = await this.verifySideChat(sessionId, null)
+        if ('error' in verified) return { unknownSession: true, error: verified.error } as const
+        if (queue !== this.queue) return { unknownSession: true, error: 'Pairing changed during verification. Retry.' } as const
+        vmId = verified.vmId
+        this.verifiedChats.set(cacheKey, { vmId, until: Date.now() + 10 * 60_000 })
+      }
+      event = { ...rest, directTarget: { name: `session:${sessionId}`, sessionId, vmId } }
+    }
     const receipt = this.queue.enqueue(event)
     if ('state' in receipt && receipt.state === 'queued') {
       const alarm = await this.ctx.storage.getAlarm()

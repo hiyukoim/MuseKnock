@@ -134,6 +134,7 @@ async def main():
          "text": '{"message_id":3,"chat":{"id":-7},"caption":"Release ready"}'},
         {"source": "custom", "type": "notification", "text": "Before restart"},
         {"source": "custom", "type": "notification", "text": "After restart"},
+        {"source": "custom", "type": "notification", "text": "Direct room"},
     ])
 
     async def handle(socket):
@@ -147,7 +148,7 @@ async def main():
 
     async with serve(handle, "127.0.0.1", 0, compression=None) as server:
         print(server.sockets[0].getsockname()[1], flush=True)
-        for _ in range(31):
+        for _ in range(34):
             error = await finished.get()
             if error:
                 raise error

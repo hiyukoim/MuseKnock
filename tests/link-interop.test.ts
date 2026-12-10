@@ -288,6 +288,36 @@ test(
       }
       assert.equal(receipts.size, 2)
     })
+
+    await t.test('custom webhook posts to a verified side chat chosen by ?session=', async (t) => {
+      const instance = await startWorker(outbound, { MUSE_VM_ID: 'local-vm' })
+      t.after(() => instance.close())
+      const post = (session: string, key: string = crypto.randomUUID()) => fetch(new URL(`/v1/hooks/custom?session=${session}`, instance.url), {
+        method: 'POST',
+        headers: { Authorization: 'Bearer HOOK_TOKEN-test', 'Content-Type': 'text/plain', 'Idempotency-Key': key },
+        body: 'Direct room',
+      })
+      assert.equal((await post('bad%20id')).status, 400)
+      const conflicting = await fetch(new URL('/v1/hooks/custom?session=same-chat&destination=Other', instance.url), {
+        method: 'POST', headers: { Authorization: 'Bearer HOOK_TOKEN-test' }, body: 'x',
+      })
+      assert.equal(conflicting.status, 400)
+      const unknown = await post('missing-chat')
+      assert.equal(unknown.status, 404)
+      assert.match(await unknown.text(), /not found/i)
+      const first = await post('same-chat', 'direct')
+      assert.equal(first.status, 202)
+      const { id } = z.object({ id: z.uuid() }).parse(await first.json())
+      const deadline = Date.now() + 8_000
+      let repeated
+      do {
+        await delay(50)
+        const duplicate = await post('same-chat', 'direct')
+        assert.equal(duplicate.status, 200)
+        repeated = z.object({ id: z.uuid(), duplicate: z.boolean(), state: z.string() }).parse(await duplicate.json())
+      } while (['queued', 'sending'].includes(repeated.state) && Date.now() < deadline)
+      assert.deepEqual(repeated, { id, duplicate: true, state: 'sent' })
+    })
     assert.equal((await exited)[0], 0)
   },
 )

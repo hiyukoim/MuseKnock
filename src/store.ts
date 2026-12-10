@@ -7,6 +7,8 @@ export type HookEvent = Omit<Delivery, 'id'> & {
   messageId?: string
   coalesceKey?: string
   destinationName?: string
+  /** Verified side chat chosen per request (set by the inbox after checking Muse). */
+  directTarget?: { name: string; sessionId: string; vmId: string }
 }
 type State = 'queued' | 'sending' | 'sent' | 'unknown' | 'suppressed' | 'expired'
 type Receipt =
@@ -231,9 +233,9 @@ export class DeliveryQueue {
         if (grouped) return { ...grouped, duplicate: true }
       }
 
-      const target = event.destinationName
+      const target = event.directTarget ?? (event.destinationName
         ? this.getSideChat(event.destinationName)
-        : this.getActiveSideChat()
+        : this.getActiveSideChat())
       if (!target) return event.destinationName ? { unknownDestination: true } : { noDestination: true }
 
       const { count } = this.sql

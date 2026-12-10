@@ -1,6 +1,7 @@
 import type { Handler } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { identifier } from './identifiers.ts'
+import { sideChatId } from './muse-device.ts'
 import type { Inbox, MuseBindings } from './inbox.ts'
 
 export type WorkerEnv = {
@@ -54,6 +55,12 @@ export const customWebhook: Handler<WorkerEnv> = async (c) => {
   if (destinationParams.length > 1 || (destinationName !== undefined && !validDestinationName(destinationName))) {
     return c.text('Invalid destination parameter', 400)
   }
+  const sessionParams = new URL(c.req.url).searchParams.getAll('session')
+  const sessionId = sessionParams[0]
+  if (sessionParams.length > 1 || (sessionId !== undefined && !sideChatId.test(sessionId))
+    || (sessionId !== undefined && destinationName !== undefined)) {
+    return c.text('Invalid session parameter (use one session or one destination)', 400)
+  }
   if (!identifier.test(type) || !/^[!-~]{1,128}$/.test(key)) {
     return c.text('Invalid X-Event-Type or Idempotency-Key', 400)
   }
@@ -62,15 +69,19 @@ export const customWebhook: Handler<WorkerEnv> = async (c) => {
   if (new TextEncoder().encode(text).length > 32 * 1024) return c.text('Event too large', 413)
   const parentId = c.req.header('X-MuseKnock-Parent')?.toLowerCase()
   // Scope custom idempotency to the named destination; same key may be used in different rooms.
-  const idempotencyKey = destinationName ? `${destinationName}:${key}` : key
+  const idempotencyKey = sessionId ? `session:${sessionId}:${key}` : destinationName ? `${destinationName}:${key}` : key
   const receipt = await inbox(c.env).enqueue({
-    source: 'custom', key: idempotencyKey, type, text, parentId, destinationName,
+    source: 'custom', key: idempotencyKey, type, text, parentId, destinationName, sessionId,
   })
   if ('invalidBreaker' in receipt) return c.text('Correct CIRCUIT_BREAKER and retry', 503)
   if ('credentialStorageUnavailable' in receipt)
     return c.text('Credential storage is unavailable', 503)
   if ('missingDevice' in receipt) return c.text('Configure the Muse device first', 503)
   if ('noDestination' in receipt) return c.text('Register a destination side chat first', 503)
+  if ('unknownSession' in receipt) {
+    const missing = /not found/i.test(receipt.error)
+    return c.text(`${missing ? 'Unknown side chat session' : 'Could not verify side chat'}: ${receipt.error}`, missing ? 404 : 503)
+  }
   if ('unknownDestination' in receipt) return c.text('Unknown destination alias; register it in MuseKnock settings first', 404)
   if ('limited' in receipt) {
     c.header('Retry-After', '60')
