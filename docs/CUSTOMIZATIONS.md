@@ -55,7 +55,7 @@ AgentInbox **Verify URL** runs **before** custom headers can be set, and needs *
 **URL for Zoho / AgentInbox** (open verify + room + 200):
 
 ```
-https://muse-knock-webhook.hiyukoim.workers.dev/v1/hooks/custom?provider=zoho&session=<SESSION_ID>&http=200
+https://muse-knock-webhook.hiyukoim.workers.dev/v1/hooks/custom?session=<SESSION_ID>&provider=zoho&http=200
 ```
 
 | Query | Effect |

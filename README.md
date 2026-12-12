@@ -120,7 +120,7 @@ curl -X POST "https://YOUR-WORKER/v1/hooks/custom?session=YOUR-SESSION-ID" \
 
 Some providers (notably **Zoho Mail / AgentInbox**) only accept **HTTP 200** on URL check, and AgentInbox runs **Verify URL before custom headers**. Use:
 
-`/v1/hooks/custom?provider=zoho&session=YOUR-SESSION-ID&http=200`
+`/v1/hooks/custom?session=YOUR-SESSION-ID&provider=zoho&http=200`
 
 - `provider=zoho` (or `agentinbox`): unauthenticated verify probe → 200, **does not enqueue**
 - Without `provider` and without a token → **401** (normal)

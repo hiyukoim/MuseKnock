@@ -118,7 +118,7 @@ curl -X POST "https://YOUR-WORKER/v1/hooks/custom?session=YOUR-SESSION-ID" \
 
 **Zoho / AgentInbox** 向け（Verify がヘッダーより先・200必須）:
 
-`/v1/hooks/custom?provider=zoho&session=YOUR-SESSION-ID&http=200`
+`/v1/hooks/custom?session=YOUR-SESSION-ID&provider=zoho&http=200`
 
 - `provider=zoho`（または `agentinbox`）: 認証なしの到達確認は **200**（**キューしない**）
 - `provider` なし・トークンなし → **401**（通常どおり）
