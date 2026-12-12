@@ -1,4 +1,4 @@
-import { Hono, type MiddlewareHandler } from 'hono'
+import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { identifier } from './identifiers.ts'
@@ -27,55 +27,47 @@ const matches = (token: string, secret: string | undefined) =>
   secret ? timingSafeEqual(token, secret) : false
 
 /** HOOK_TOKEN for /v1/hooks/custom: Bearer, or space-free X-API-Key / X-Webhook-Token. */
-const BEARER_TOKEN = /^[A-Za-z0-9._~+/-]+=*$/
+const AUTH_HEADERS = ['Authorization', 'X-API-Key', 'X-Webhook-Token'] as const
 /** Opt-in open verify for senders that probe before custom headers (AgentInbox). */
 const openVerifyProviders = new Set(['zoho', 'agentinbox'])
+const VERIFY_BODY = { ok: true, verified: true, provider: 'open-verify' } as const
+const CHALLENGE = /^[A-Za-z0-9._~-]{1,256}$/
+
+const unauthorized = (c: Context<WorkerEnv>) =>
+  c.text('Unauthorized', 401, { 'WWW-Authenticate': 'Bearer realm="", ApiKey, WebhookToken' })
+
+const openVerifyRequested = (c: Context<WorkerEnv>) => {
+  const values = new URL(c.req.url).searchParams.getAll('provider')
+  return values.length === 1 && openVerifyProviders.has(values[0].toLowerCase())
+}
+
 const customHookAuth: MiddlewareHandler<WorkerEnv> = async (c, next) => {
+  const headers = c.req.raw.headers
+  const supplied = AUTH_HEADERS.some(name => headers.has(name))
+  if (!supplied) {
+    // Industry default is 401. ?provider=zoho|agentinbox answers the Verify-URL probe
+    // here and never reaches the enqueue handler.
+    if (openVerifyRequested(c)) return c.json(VERIFY_BODY, 200)
+    return unauthorized(c)
+  }
+  // Any supplied credential must be valid: malformed, empty or wrong -> 401, never open verify.
   const secret = c.env.HOOK_TOKEN
-  const authorization = c.req.header('Authorization')
   const candidates: string[] = []
-  if (authorization) {
-    const lower = authorization.toLowerCase()
-    if (lower.startsWith('bearer') && authorization.length > 6 && authorization[6] === ' ') {
-      const bearer = authorization.slice(7).trimStart()
-      if (!bearer || !BEARER_TOKEN.test(bearer)) {
-        return c.text('Bad Request', 400, {
-          'WWW-Authenticate': 'Bearer error="invalid_request"',
-        })
-      }
-      candidates.push(bearer)
-    }
-  }
+  const authorization = headers.get('Authorization')?.trim()
+  if (authorization && /^bearer\s+/i.test(authorization)) candidates.push(authorization.replace(/^bearer\s+/i, '').trim())
   for (const name of ['X-API-Key', 'X-Webhook-Token'] as const) {
-    const value = c.req.header(name)?.trim()
+    const value = headers.get(name)?.trim()
     if (value) candidates.push(value)
-  }
-  if (candidates.length === 0) {
-    // Industry default: 401. Opt-in ?provider=zoho|agentinbox for Verify-URL-before-headers.
-    const provider = new URL(c.req.url).searchParams.get('provider')?.toLowerCase()
-    if (provider && openVerifyProviders.has(provider)) {
-      c.set('hookAuthenticated', false)
-      c.set('openVerify', true)
-      return next()
-    }
-    return c.text('Unauthorized', 401, {
-      'WWW-Authenticate': 'Bearer realm="", ApiKey, WebhookToken',
-    })
   }
   let ok = false
   for (const token of candidates) {
-    if (await matches(token, secret)) {
+    if (token && await matches(token, secret)) {
       ok = true
       break
     }
   }
-  if (!ok) {
-    return c.text('Unauthorized', 401, {
-      'WWW-Authenticate': 'Bearer error="invalid_token"',
-    })
-  }
+  if (!ok) return unauthorized(c)
   c.set('hookAuthenticated', true)
-  c.set('openVerify', false)
   return next()
 }
 
@@ -98,26 +90,19 @@ registerProvider(app, 'x', x, ['GET', 'POST'])
 // Some verifiers (AgentInbox Verify URL) probe with GET/HEAD/OPTIONS. Only answer
 // when the caller opted in with ?provider=zoho|agentinbox; otherwise keep 404.
 app.on(['GET', 'HEAD', 'OPTIONS'], '/v1/hooks/custom', (c) => {
+  if (!openVerifyRequested(c)) return c.text('404 Not Found', 404)
+  c.header('X-Content-Type-Options', 'nosniff')
   const url = new URL(c.req.url)
-  const provider = url.searchParams.get('provider')?.toLowerCase()
-  console.log('hook-probe', c.req.method, 'provider=' + (provider ?? ''), 'ua=' + (c.req.header('User-Agent') ?? ''))
-  if (!provider || !openVerifyProviders.has(provider)) return c.text('404 Not Found', 404)
   const challenge = url.searchParams.get('challenge') ?? url.searchParams.get('hub.challenge')
-  if (challenge) return c.text(challenge, 200)
-  return c.json({ ok: true, verified: true, provider: 'open-verify' }, 200)
+  if (challenge !== null) {
+    if (!CHALLENGE.test(challenge)) return c.text('Invalid challenge', 400)
+    return c.text(challenge, 200)
+  }
+  return c.json(VERIFY_BODY, 200)
 })
 
 app.post(
   '/v1/hooks/custom',
-  async (c, next) => {
-    const provider = new URL(c.req.url).searchParams.get('provider')
-    if (provider) {
-      console.log('hook-post', 'provider=' + provider, 'ct=' + (c.req.header('Content-Type') ?? ''),
-        'len=' + (c.req.header('Content-Length') ?? ''), 'auth=' + (c.req.header('Authorization') || c.req.header('X-API-Key') ? 'yes' : 'no'),
-        'ua=' + (c.req.header('User-Agent') ?? ''))
-    }
-    return next()
-  },
   bodyLimit({ maxSize: 32 * 1024 }),
   checkTokenRoles,
   customHookAuth,
@@ -306,15 +291,12 @@ mcp.use(
 mcp.all('/', (c) => handleMcp(c.req.raw, inbox(c.env), c.get('role')))
 app.route('/mcp', mcp)
 
-/** Tolerate `?a=1?b=2` on the custom hook (common copy/paste mistake): extra `?` → `&`. */
+/** Tolerate `?a=1?b=2` on the custom hook (common copy/paste mistake): extra `?` -> `&`. */
 function normalizeHookQuery(request: Request): Request {
-  const raw = request.url
-  const q = raw.indexOf('?')
-  if (q < 0 || raw.indexOf('?', q + 1) < 0) return request
-  const url = new URL(raw)
-  if (!url.pathname.startsWith('/v1/hooks/custom')) return request
-  const fixed = raw.slice(0, q + 1) + raw.slice(q + 1).replaceAll('?', '&')
-  return new Request(fixed, request)
+  const url = new URL(request.url)
+  if (url.pathname !== '/v1/hooks/custom' || !url.search.slice(1).includes('?')) return request
+  url.search = '?' + url.search.slice(1).replaceAll('?', '&')
+  return new Request(url.toString(), request)
 }
 
 export default {

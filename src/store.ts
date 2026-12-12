@@ -233,10 +233,10 @@ export class DeliveryQueue {
         if (grouped) return { ...grouped, duplicate: true }
       }
 
-      const target = event.directTarget ?? (event.destinationName
+      const target = event.directTarget ?? (event.destinationName !== undefined
         ? this.getSideChat(event.destinationName)
         : this.getActiveSideChat())
-      if (!target) return event.destinationName ? { unknownDestination: true } : { noDestination: true }
+      if (!target) return event.destinationName !== undefined ? { unknownDestination: true } : { noDestination: true }
 
       const { count } = this.sql
         .exec<{

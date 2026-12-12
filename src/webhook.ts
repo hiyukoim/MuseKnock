@@ -23,7 +23,6 @@ export type WorkerEnv = {
   }
   Variables: {
     hookAuthenticated?: boolean
-    openVerify?: boolean
   }
 }
 
@@ -31,11 +30,12 @@ export function inbox(env: WorkerEnv['Bindings']) {
   return env.INBOX.getByName('personal')
 }
 
-async function decodeText(request: Request): Promise<string> {
+/** Returns null for an empty raw body (reachability ping); otherwise the event text. */
+async function decodeText(request: Request): Promise<string | null> {
   const media = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
   const body = await request.text()
-  // Empty body is allowed so providers can Verify URL without a payload (AgentInbox, etc.).
-  if (!body.trim()) return ''
+  // Empty or whitespace-only body: reachability ping (upstream-compatible), never enqueued.
+  if (!body.trim()) return null
   if (media === 'application/json' || media?.endsWith('+json')) {
     try {
       JSON.parse(body)
@@ -52,44 +52,42 @@ async function decodeText(request: Request): Promise<string> {
 }
 
 export const customWebhook: Handler<WorkerEnv> = async (c) => {
-  // ?provider=zoho without a token: answer before any body/header validation so
-  // odd verify payloads (content types, headers) can't turn into 4xx.
-  if (c.get('hookAuthenticated') !== true && c.get('openVerify') === true) {
-    return c.json({ ok: true, verified: true, provider: 'open-verify' }, 200)
-  }
+  // Defense in depth: customHookAuth already rejects or answers unauthenticated requests.
+  if (c.get('hookAuthenticated') !== true) return c.text('Unauthorized', 401)
+  const params = new URL(c.req.url).searchParams
   const type = c.req.header('X-Event-Type') ?? 'notification'
   const key = c.req.header('Idempotency-Key') ?? crypto.randomUUID()
-  const destinationParams = new URL(c.req.url).searchParams.getAll('destination')
+  const destinationParams = params.getAll('destination')
   const destinationName = destinationParams[0]
   const validDestinationName = (value: string) =>
     /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._-]{0,63}$/u.test(value)
   if (destinationParams.length > 1 || (destinationName !== undefined && !validDestinationName(destinationName))) {
     return c.text('Invalid destination parameter', 400)
   }
-  const sessionParams = new URL(c.req.url).searchParams.getAll('session')
+  const sessionParams = params.getAll('session')
   const sessionId = sessionParams[0]
   if (sessionParams.length > 1 || (sessionId !== undefined && !sideChatId.test(sessionId))
     || (sessionId !== undefined && destinationName !== undefined)) {
     return c.text('Invalid session parameter (use one session or one destination)', 400)
   }
+  const httpParams = params.getAll('http')
+  if (httpParams.length > 1 || (httpParams[0] !== undefined && httpParams[0] !== '200')) {
+    return c.text('Invalid http parameter (only http=200)', 400)
+  }
+  const prefer200 = httpParams[0] === '200'
   if (!identifier.test(type) || !/^[!-~]{1,128}$/.test(key)) {
     return c.text('Invalid X-Event-Type or Idempotency-Key', 400)
   }
   const text = await decodeText(c.req.raw)
-  const authenticated = c.get('hookAuthenticated') === true
-  const openVerify = c.get('openVerify') === true
-  // Empty body, or ?provider=zoho|agentinbox without token: reachability only, never enqueue.
-  if (!authenticated) {
-    if (openVerify) return c.json({ ok: true, verified: true, provider: 'open-verify' }, 200)
-    return c.text('Unauthorized', 401)
-  }
-  if (!text.trim()) {
-    return c.json({ ok: true, verified: true }, 200)
-  }
+  // Authenticated empty body: reachability ping only, never enqueued.
+  if (text === null) return c.json({ ok: true, verified: true }, 200)
   if (new TextEncoder().encode(text).length > 32 * 1024) return c.text('Event too large', 413)
   const parentId = c.req.header('X-MuseKnock-Parent')?.toLowerCase()
-  // Scope custom idempotency to the named destination; same key may be used in different rooms.
-  const idempotencyKey = sessionId ? `session:${sessionId}:${key}` : destinationName ? `${destinationName}:${key}` : key
+  // Scope idempotency per room. Raw keys cannot contain spaces, so these prefixes never
+  // collide with an unscoped key or with each other.
+  const idempotencyKey = sessionId !== undefined
+    ? `session ${sessionId} ${key}`
+    : destinationName !== undefined ? `dest ${encodeURIComponent(destinationName)} ${key}` : key
   const receipt = await inbox(c.env).enqueue({
     source: 'custom', key: idempotencyKey, type, text, parentId, destinationName, sessionId,
   })
@@ -99,17 +97,15 @@ export const customWebhook: Handler<WorkerEnv> = async (c) => {
   if ('missingDevice' in receipt) return c.text('Configure the Muse device first', 503)
   if ('noDestination' in receipt) return c.text('Register a destination side chat first', 503)
   if ('unknownSession' in receipt) {
-    const missing = /not found/i.test(receipt.error)
-    return c.text(`${missing ? 'Unknown side chat session' : 'Could not verify side chat'}: ${receipt.error}`, missing ? 404 : 503)
+    return receipt.missing
+      ? c.text('Unknown side chat session', 404)
+      : c.text('Could not verify side chat', 503)
   }
   if ('unknownDestination' in receipt) return c.text('Unknown destination alias; register it in MuseKnock settings first', 404)
   if ('limited' in receipt) {
     c.header('Retry-After', '60')
     return c.text('Source rate limit reached', 429)
   }
-  // Upstream uses 202 for new events. Some senders (e.g. Zoho Mail outgoing webhooks)
-  // only accept HTTP 200 when validating the URL — opt in with ?http=200.
-  const prefer200 = new URL(c.req.url).searchParams.get('http') === '200'
-  const status = receipt.duplicate || prefer200 ? 200 : 202
-  return c.json(receipt, status)
+  // Upstream uses 202 for new events; ?http=200 for senders that only accept 200.
+  return c.json(receipt, receipt.duplicate || prefer200 ? 200 : 202)
 }

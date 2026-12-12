@@ -32,7 +32,7 @@ export class Inbox extends DurableObject<MuseBindings> {
   private activePoll?: Promise<void>
   private credentialUpdates: Promise<void> = Promise.resolve()
   private browserUpdates: Promise<void> = Promise.resolve()
-  private verifiedChats = new Map<string, { vmId: string; until: number }>()
+  private verifiedChats = new Map<string, { vmId: string; until: number; queue: unknown }>()
   private unsavedRotation?: { pairing: string; device: Awaited<ReturnType<typeof refreshMuseDevice>> }
 
   constructor(ctx: DurableObjectState, env: MuseBindings) {
@@ -371,21 +371,32 @@ export class Inbox extends DurableObject<MuseBindings> {
     })
   }
 
-  async enqueue(event: HookEvent & { sessionId?: string }) {
+  async enqueue(input: HookEvent & { sessionId?: string }) {
     if (!this.credentialStorageReady) return { credentialStorageUnavailable: true } as const
     if (!this.device || this.ctx.storage.kv.get(`rejected:${this.pairing}`)) return { missingDevice: true } as const
-    if (event.sessionId !== undefined) {
-      const { sessionId, ...rest } = event
-      const cacheKey = `${this.pairing}:${sessionId}`
+    // Callers can never inject a delivery target; only a verified session becomes one.
+    const { sessionId, directTarget: _ignored, ...rest } = input
+    let event: HookEvent = rest
+    if (sessionId !== undefined) {
+      if (!sideChatId.test(sessionId)) return { unknownSession: true, missing: true } as const
+      const now = Date.now()
+      const cacheKey = JSON.stringify([this.pairing, sessionId])
       const cached = this.verifiedChats.get(cacheKey)
-      let vmId = cached && cached.until > Date.now() ? cached.vmId : null
+      let vmId = cached && cached.until > now && cached.queue === this.queue ? cached.vmId : null
       if (!vmId) {
         const queue = this.queue
+        const pairing = this.pairing
         const verified = await this.verifySideChat(sessionId, null)
-        if ('error' in verified) return { unknownSession: true, error: verified.error } as const
-        if (queue !== this.queue) return { unknownSession: true, error: 'Pairing changed during verification. Retry.' } as const
+        // State may change while awaiting Muse; re-check before trusting the result.
+        if (queue !== this.queue || pairing !== this.pairing || !this.device
+          || this.ctx.storage.kv.get(`rejected:${this.pairing}`))
+          return { unknownSession: true, missing: false } as const
+        if ('error' in verified)
+          return { unknownSession: true, missing: /not found/i.test(verified.error) } as const
         vmId = verified.vmId
-        this.verifiedChats.set(cacheKey, { vmId, until: Date.now() + 10 * 60_000 })
+        for (const [k, v] of this.verifiedChats) if (v.until <= now || v.queue !== queue) this.verifiedChats.delete(k)
+        if (this.verifiedChats.size >= 256) this.verifiedChats.delete(this.verifiedChats.keys().next().value!)
+        this.verifiedChats.set(cacheKey, { vmId, until: now + 10 * 60_000, queue })
       }
       event = { ...rest, directTarget: { name: `session:${sessionId}`, sessionId, vmId } }
     }

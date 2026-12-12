@@ -304,7 +304,7 @@ test(
       assert.equal(conflicting.status, 400)
       const unknown = await post('missing-chat')
       assert.equal(unknown.status, 404)
-      assert.match(await unknown.text(), /not found/i)
+      assert.match(await unknown.text(), /Unknown side chat session/)
       const first = await post('same-chat', 'direct')
       assert.equal(first.status, 202)
       const { id } = z.object({ id: z.uuid() }).parse(await first.json())

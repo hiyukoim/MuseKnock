@@ -136,6 +136,49 @@ test('a stray second ? in the custom hook query is treated as &', async (t) => {
   assert.equal((await res.json() as { verified: boolean }).verified, true)
 })
 
+test('provider=zoho never opens for malformed, empty or wrong credentials', async (t) => {
+  const worker = await startConfiguredWorker()
+  t.after(() => worker.close())
+  const url = new URL('/v1/hooks/custom?provider=zoho&http=200', worker.url)
+  const post = (headers: Record<string, string>) =>
+    fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain', ...headers }, body: 'evt' })
+  const bad: Record<string, string>[] = [
+    { Authorization: 'HOOK_TOKEN-test' },
+    { Authorization: 'Basic abc' },
+    { Authorization: 'Bearer' },
+    { Authorization: 'Bearer wrong:token!' },
+    { 'X-API-Key': '' },
+    { 'X-Webhook-Token': ' ' },
+    { 'X-API-Key': 'wrong' },
+  ]
+  for (const headers of bad) {
+    const res = await post(headers)
+    assert.equal(res.status, 401, JSON.stringify(headers))
+  }
+  // Wrong Bearer does not mask a valid X-API-Key.
+  assert.equal((await post({ Authorization: 'Bearer wrong', 'X-API-Key': 'HOOK_TOKEN-test' })).status, 200)
+  // Bearer with trailing space still authenticates.
+  assert.equal((await post({ Authorization: 'Bearer HOOK_TOKEN-test ', 'Idempotency-Key': 'trail-1' })).status, 200)
+})
+
+test('open verify is bounded: duplicate provider, bad challenge, wrong paths', async (t) => {
+  const worker = await startConfiguredWorker()
+  t.after(() => worker.close())
+  const u = (q: string) => new URL('/v1/hooks/custom' + q, worker.url)
+  assert.equal((await fetch(u('?provider=zoho&provider=x'), { method: 'POST', body: 'x' })).status, 401)
+  const ch = await fetch(u('?provider=zoho&challenge=abc123'))
+  assert.equal(ch.status, 200)
+  assert.equal(await ch.text(), 'abc123')
+  assert.equal(ch.headers.get('X-Content-Type-Options'), 'nosniff')
+  assert.equal((await fetch(u('?provider=zoho&challenge=%3Cscript%3E'))).status, 400)
+  assert.equal((await fetch(u('?challenge=abc'))).status, 404)
+  assert.equal((await fetch(new URL('/v1/hooks/custom-x?a=1?provider=zoho', worker.url), { method: 'POST', body: 'x' })).status, 404)
+  const bad = await fetch(u('?http=201'), {
+    method: 'POST', headers: { Authorization: 'Bearer HOOK_TOKEN-test' }, body: 'x',
+  })
+  assert.equal(bad.status, 400)
+})
+
 test('unauthenticated body without provider stays 401; wrong token 401', async (t) => {
   const worker = await startConfiguredWorker()
   t.after(() => worker.close())
@@ -185,7 +228,7 @@ test('custom webhook can select a registered destination by name', async (t) => 
   assert.equal(selected.status, 202)
   const receipt = await selected.json() as { id: string; state: string }
   assert.equal(receipt.state, 'queued')
-  assert.deepEqual(await worker.eventTargets(), [{ key: 'alerts room:same-event', sessionId: 'alert-room-session' }])
+  assert.deepEqual(await worker.eventTargets(), [{ key: 'dest alerts%20room same-event', sessionId: 'alert-room-session' }])
 
   const unknown = await post('/v1/hooks/custom?destination=not-registered')
   assert.equal(unknown.status, 404)
@@ -198,7 +241,7 @@ test('custom webhook can select a registered destination by name', async (t) => 
   const defaultRoom = await post('/v1/hooks/custom')
   assert.equal(defaultRoom.status, 202)
   assert.deepEqual(await worker.eventTargets(), [
-    { key: 'alerts room:same-event', sessionId: 'alert-room-session' },
+    { key: 'dest alerts%20room same-event', sessionId: 'alert-room-session' },
     { key: 'same-event', sessionId: 'same-chat' },
   ])
 })
