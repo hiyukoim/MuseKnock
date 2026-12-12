@@ -84,15 +84,38 @@ unset MUSEKNOCK_ADMIN_TOKEN
 2. 通知先の自動登録に失敗した場合は、Muse に「MuseKnock の設定リンクを発行して」と頼みます。リンクを開き、`既存のセッションID` を『ビルド通知』として登録して通知先に選びます。リンクは一度使うと無効になり、ブラウザの設定セッションは10分で期限切れになります。他人に共有しないでください。MuseKnock は保存前にチャットの存在を確認します。[Gadget SDK のサイドチャット](https://github.com/facebookincubator/muse-gadget-sdk/blob/e17081a45941415d483642dbe21c2a2e6ef85a13/linux/README.md)
 3. 「テスト通知を1件送り、配信状態を確認して」。Muse は新しい UUID を `requestId` として `send_test_notification` を呼び、返った受付 ID を `get_delivery_status` に渡します。`sent` になったら選んだチャットを開きます。同じテストを再試行するときは同じリクエスト ID を使います。
 
-**5. 送信元サービスを接続します。** Slack、LINE、Twilio、Telegram、企業微信、GitHub、X には[サービス別の設定手順](#サービスを直接接続する)を使います。Bluesky と Discord の設定は [Bluesky を接続する](#bluesky-を接続する)と [Discord を接続する](#discord-を接続する)を参照してください。Bearer ヘッダーを指定できる送信元には、次の汎用 Webhook が使えます。
+**5. 送信元サービスを接続します。** Slack、LINE、Twilio、Telegram、企業微信、GitHub、X には[サービス別の設定手順](#サービスを直接接続する)を使います。Bluesky と Discord の設定は [Bluesky を接続する](#bluesky-を接続する)と [Discord を接続する](#discord-を接続する)を参照してください。汎用 HTTPS Webhook は次のとおりです。
 
 汎用 Webhook を使う場合は、別途ランダムな `HOOK_TOKEN` を Worker の Secret に追加してください。閲覧専用の MCP コネクタを使う場合は `MCP_TOKEN` も追加します。用途ごとに別の値を使います。
 
-送信元の Webhook 設定で、同じ Worker の `/v1/hooks/custom` に `POST` を指定します。ヘッダーを `Authorization: Bearer YOUR_HOOK_TOKEN`、`Content-Type: application/json` とし、例えば `{"message":"ビルドが完了しました"}` を送ると受付 ID が返ります。配信状態は Muse で確認できます。通知元の停止やイベント種別の絞り込みには、設定リンクのブラウザ画面を使います。
+送信元の Webhook 設定で、同じ Worker の `/v1/hooks/custom` に `POST` を指定します。認証は次の**いずれか1つ**です（同じ `HOOK_TOKEN` の値）:
 
-複数の部屋を使う場合は、先に設定リンクで各サイドチャットを名前付き登録します。その後、`/v1/hooks/custom?destination=ビルド通知` のように `destination` クエリへ登録名を指定できます。URL エンコードが必要な名前は送信クライアントにエンコードさせてください。省略時は従来どおり現在選択中の部屋へ送ります。未登録名は `404` となり、部屋IDを直接指定することはできません。受付後に設定を切り替えても、キュー済み通知は受付時に指定した部屋へ届きます。
+- `Authorization: Bearer YOUR_HOOK_TOKEN`（標準）
+- `X-API-Key: YOUR_HOOK_TOKEN`（スペース不可の送信元向け。`Bearer ` が付けられないとき）
+- `X-Webhook-Token: YOUR_HOOK_TOKEN`（同上の別名ヘッダー）
 
-登録せずに送る場合は `/v1/hooks/custom?session=<サイドチャットのセッションID>` を使えます。Worker は受付前に Muse へ問い合わせてそのチャットが存在することを確認し（結果は10分間キャッシュ）、見つからなければ `404`、確認できなければ `503` を返します。セッションIDは、その部屋で Muse に尋ねるか、サイドチャットの URL から確認できます。`session` と `destination` は同時に指定できません。`HOOK_TOKEN` を知っている送信元は、この端末からアクセスできるすべてのサイドチャットへ投稿できる点に注意してください。
+`Content-Type: application/json`（または `text/plain`）とし、例えば `{"message":"ビルドが完了しました"}` を送ると受付 ID が返ります。配信状態は Muse で確認できます。通知元の停止やイベント種別の絞り込みには、設定リンクのブラウザ画面を使います。
+
+### 送信ごとの宛先（このフォーク）
+
+上流は常に「現在選択中の部屋」へ送ります。このフォークはそれを既定のまま残し、リクエスト単位の振り分けを追加しています。
+
+| クエリ | 動き |
+| --- | --- |
+| （なし） | 現在選択中の部屋（上流と同じ） |
+| `?destination=<登録名>` | 設定画面で登録済みの名前付き部屋。未登録は `404` |
+| `?session=<セッションID>` | その部屋ID。受付前に Muse で存在確認（10分キャッシュ）。未発見 `404`、確認失敗 `503`。パネル登録は不要 |
+
+`destination` と `session` の同時指定、重複・不正な値は `400` です。同じ `Idempotency-Key` は宛先ごとに別イベントとして扱います。`HOOK_TOKEN` を知る送信元は、確認できる全サイドチャットへ送れる点に注意してください。
+
+```sh
+curl -X POST "https://YOUR-WORKER/v1/hooks/custom?session=YOUR-SESSION-ID" \
+  -H "X-API-Key: ${HOOK_TOKEN}" \
+  -H "Content-Type: text/plain" \
+  --data-binary "CI からの通知"
+```
+
+フォーク差分の一覧: [docs/CUSTOMIZATIONS.md](docs/CUSTOMIZATIONS.md)。
 
 ## サービスを直接接続する
 

@@ -50,7 +50,13 @@ Worker は標準の端末 API `api.muse.ai` と暗号化された Link ゲート
 
 ## Webhook の送信仕様
 
-`POST /v1/hooks/custom` に `HOOK_TOKEN` を Bearer トークンとして送ります。設定画面で一時停止やフィルターを設定するときの送信元名は `custom` です。
+`POST /v1/hooks/custom` に `HOOK_TOKEN` を次のいずれかで送ります。
+
+- `Authorization: Bearer <HOOK_TOKEN>`
+- `X-API-Key: <HOOK_TOKEN>`（スペース不要。Bearer を付けられない送信元向け）
+- `X-Webhook-Token: <HOOK_TOKEN>`
+
+設定画面で一時停止やフィルターを設定するときの送信元名は `custom` です。
 
 | 入力 | 処理 |
 | --- | --- |

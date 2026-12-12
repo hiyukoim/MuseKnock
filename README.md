@@ -84,11 +84,40 @@ This browser flow uses Muse's private authentication API. If Muse changes it or 
 2. If automatic registration failed, ask Muse to “Create a MuseKnock settings link.” Open the link and register `YOUR-EXISTING-SESSION-ID` as `builds`, then select it. The one-use link opens a browser session that expires after ten minutes. MuseKnock verifies the chat with Muse before saving it. Keep the link private. [Gadget SDK side chats](https://github.com/facebookincubator/muse-gadget-sdk/blob/e17081a45941415d483642dbe21c2a2e6ef85a13/linux/README.md)
 3. “Send one test notification and check its receipt.” Muse calls `send_test_notification` with a fresh UUID as `requestId`, then `get_delivery_status` with the returned receipt ID. Look in the selected chat when the status is `sent`. Reuse the same request ID when retrying the same test.
 
-**5. Connect your event source.** For Slack, LINE, Twilio, Telegram, WeCom, GitHub, or X, follow [Connect a service directly](#connect-a-service-directly). For Bluesky or Discord, see [Connect Bluesky](#connect-bluesky) or [Connect Discord](#connect-discord). For a sender that supports a custom Bearer header, use the generic webhook below.
+**5. Connect your event source.** For Slack, LINE, Twilio, Telegram, WeCom, GitHub, or X, follow [Connect a service directly](#connect-a-service-directly). For Bluesky or Discord, see [Connect Bluesky](#connect-bluesky) or [Connect Discord](#connect-discord). For a generic HTTPS webhook, use the custom path below.
 
 For the custom webhook, first add a separate random Worker secret named `HOOK_TOKEN`. A read-only MCP connector uses another optional secret, `MCP_TOKEN`. Use a different token for each role.
 
-In the sending service, configure `POST /v1/hooks/custom` on the same Worker, with `Authorization: Bearer YOUR_HOOK_TOKEN` and `Content-Type: application/json`. A body such as `{"message":"Build finished"}` returns a receipt ID. Ask Muse to check the receipt. To pause a source or filter event types, request a settings link and use its browser page.
+In the sending service, configure `POST /v1/hooks/custom` on the same Worker. Authenticate with **one** of:
+
+- `Authorization: Bearer YOUR_HOOK_TOKEN` (standard)
+- `X-API-Key: YOUR_HOOK_TOKEN` (no space — for senders that cannot set a Bearer header)
+- `X-Webhook-Token: YOUR_HOOK_TOKEN` (same idea, alternate header name)
+
+Set `Content-Type: application/json` (or `text/plain`). A body such as `{"message":"Build finished"}` returns a receipt ID. Ask Muse to check the receipt. To pause a source or filter event types, request a settings link and use its browser page.
+
+### Per-request destination (this fork)
+
+Upstream MuseKnock posts every custom webhook to the **currently selected** side chat. This fork keeps that default and adds request-time routing:
+
+| Query | Behavior |
+| --- | --- |
+| *(none)* | Active / currently selected side chat (upstream behavior). |
+| `?destination=<registered-name>` | Named side chat already registered in MuseKnock settings. Unknown name → `404`. |
+| `?session=<side-chat-session-id>` | That session ID after Muse verifies the chat exists (10‑minute cache). Not found → `404`; verify failed → `503`. No settings registration required. |
+
+Do not set both `destination` and `session`. Duplicate or invalid parameters return `400`. The same `Idempotency-Key` is scoped per destination/session so one key can be reused across rooms.
+
+Example (session ID, space-free auth header):
+
+```sh
+curl -X POST "https://YOUR-WORKER/v1/hooks/custom?session=YOUR-SESSION-ID" \
+  -H "X-API-Key: ${HOOK_TOKEN}" \
+  -H "Content-Type: text/plain" \
+  --data-binary "hello from CI"
+```
+
+Fork notes: [docs/CUSTOMIZATIONS.md](docs/CUSTOMIZATIONS.md).
 
 ## Connect a service directly
 

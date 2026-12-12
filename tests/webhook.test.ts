@@ -46,6 +46,34 @@ test('a webhook is authenticated, validated and deduplicated', async (t) => {
   assert.equal((await post(hook, hookToken, 'plain text')).status, 202)
 })
 
+test('custom webhook accepts HOOK_TOKEN via X-API-Key or X-Webhook-Token', async (t) => {
+  const worker = await startConfiguredWorker()
+  t.after(() => worker.close())
+  const url = new URL('/v1/hooks/custom', worker.url)
+  const post = (headers: Record<string, string>) =>
+    fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain', ...headers }, body: 'key-auth' })
+
+  assert.equal((await post({})).status, 401)
+  assert.equal((await post({ 'X-API-Key': 'wrong' })).status, 401)
+  assert.equal((await post({ 'X-Webhook-Token': 'wrong' })).status, 401)
+
+  const byApiKey = await post({ 'X-API-Key': 'HOOK_TOKEN-test' })
+  assert.equal(byApiKey.status, 202)
+  assert.equal((await byApiKey.json() as { state: string }).state, 'queued')
+
+  const byWebhookToken = await post({
+    'X-Webhook-Token': 'HOOK_TOKEN-test',
+    'Idempotency-Key': 'header-auth-2',
+  })
+  assert.equal(byWebhookToken.status, 202)
+
+  // Services that cannot put a space in Authorization still work; Bearer remains valid.
+  assert.equal(
+    (await post({ Authorization: 'Bearer HOOK_TOKEN-test', 'Idempotency-Key': 'header-auth-3' })).status,
+    202,
+  )
+})
+
 test('custom webhook can select a registered destination by name', async (t) => {
   const worker = await startConfiguredWorker()
   t.after(() => worker.close())

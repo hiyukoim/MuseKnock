@@ -26,6 +26,48 @@ const app = new Hono<WorkerEnv>()
 const matches = (token: string, secret: string | undefined) =>
   secret ? timingSafeEqual(token, secret) : false
 
+/** HOOK_TOKEN for /v1/hooks/custom: Bearer, or space-free X-API-Key / X-Webhook-Token. */
+const BEARER_TOKEN = /^[A-Za-z0-9._~+/-]+=*$/
+const customHookAuth: MiddlewareHandler<WorkerEnv> = async (c, next) => {
+  const secret = c.env.HOOK_TOKEN
+  const authorization = c.req.header('Authorization')
+  const candidates: string[] = []
+  if (authorization) {
+    const lower = authorization.toLowerCase()
+    if (lower.startsWith('bearer') && authorization.length > 6 && authorization[6] === ' ') {
+      const bearer = authorization.slice(7).trimStart()
+      if (!bearer || !BEARER_TOKEN.test(bearer)) {
+        return c.text('Bad Request', 400, {
+          'WWW-Authenticate': 'Bearer error="invalid_request"',
+        })
+      }
+      candidates.push(bearer)
+    }
+  }
+  for (const name of ['X-API-Key', 'X-Webhook-Token'] as const) {
+    const value = c.req.header(name)?.trim()
+    if (value) candidates.push(value)
+  }
+  if (candidates.length === 0) {
+    return c.text('Unauthorized', 401, {
+      'WWW-Authenticate': 'Bearer realm="", ApiKey, WebhookToken',
+    })
+  }
+  let ok = false
+  for (const token of candidates) {
+    if (await matches(token, secret)) {
+      ok = true
+      break
+    }
+  }
+  if (!ok) {
+    return c.text('Unauthorized', 401, {
+      'WWW-Authenticate': 'Bearer error="invalid_token"',
+    })
+  }
+  return next()
+}
+
 const checkTokenRoles: MiddlewareHandler<WorkerEnv> = async (c, next) => {
   if (!distinctBearerTokens(c.env)) {
     return c.text('Use distinct tokens for Telegram, the custom webhook and each MCP role.', 503)
@@ -46,7 +88,7 @@ app.post(
   '/v1/hooks/custom',
   bodyLimit({ maxSize: 32 * 1024 }),
   checkTokenRoles,
-  bearerAuth<WorkerEnv>({ verifyToken: (token, c) => matches(token, c.env.HOOK_TOKEN) }),
+  customHookAuth,
   customWebhook,
 )
 

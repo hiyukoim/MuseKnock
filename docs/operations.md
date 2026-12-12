@@ -50,7 +50,13 @@ The Worker uses the standard device API at `api.muse.ai` and the encrypted Link 
 
 ## Send a webhook
 
-Send `POST /v1/hooks/custom` with `HOOK_TOKEN` as the Bearer token. Use `custom` as the source name when changing pause and filter rules on the settings page.
+Send `POST /v1/hooks/custom` with `HOOK_TOKEN` using **one** of:
+
+- `Authorization: Bearer <HOOK_TOKEN>`
+- `X-API-Key: <HOOK_TOKEN>` (space-free; for senders that cannot use Bearer)
+- `X-Webhook-Token: <HOOK_TOKEN>`
+
+Use `custom` as the source name when changing pause and filter rules on the settings page.
 
 | Input | Behavior |
 | --- | --- |
@@ -60,7 +66,7 @@ Send `POST /v1/hooks/custom` with `HOOK_TOKEN` as the Bearer token. Use `custom`
 | `X-Event-Type` | Event type used by filters. Defaults to `notification`. Source names and event types are 1 to 64 characters. Start with a lowercase ASCII letter or digit. Subsequent characters can also include `_` and `-`. |
 | `Idempotency-Key` | Unique event identifier within a source. Use up to 128 printable ASCII characters, excluding spaces. Omit the key to treat each POST as a new event. |
 
-The request body and the decoded text may each be up to 32 KiB. Include only the information you intend to send to Muse. The Worker records the active destination when accepting each new event.
+The request body and the decoded text may each be up to 32 KiB. Include only the information you intend to send to Muse. The Worker records the destination when accepting each new event. Optional query `?destination=<registered-name>` selects a named side chat from settings; `?session=<session-id>` selects that chat after Muse verifies it (10-minute cache). Omit both for the active chat. Do not combine them. Unknown destination/session → `404`; session verify failure → `503`. Idempotency keys are scoped per destination or session.
 
 The built-in service endpoints accept request bodies up to 512 KiB. Each resulting notification can contain up to 32 KiB of text. They reply in the format the service expects. On the settings page, use the source name from the URL (for example, `telegram`) and the event type (for example, `edited_message`) to pause or filter notifications. [Service setup](../README.md#connect-a-service-directly)
 
