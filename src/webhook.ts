@@ -21,6 +21,9 @@ export type WorkerEnv = {
     WECOM_ENCODING_AES_KEY?: string
     WECOM_CORP_ID?: string
   }
+  Variables: {
+    hookAuthenticated?: boolean
+  }
 }
 
 export function inbox(env: WorkerEnv['Bindings']) {
@@ -30,6 +33,8 @@ export function inbox(env: WorkerEnv['Bindings']) {
 async function decodeText(request: Request): Promise<string> {
   const media = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
   const body = await request.text()
+  // Empty body is allowed so providers can Verify URL without a payload (AgentInbox, etc.).
+  if (!body.trim()) return ''
   if (media === 'application/json' || media?.endsWith('+json')) {
     try {
       JSON.parse(body)
@@ -65,7 +70,12 @@ export const customWebhook: Handler<WorkerEnv> = async (c) => {
     return c.text('Invalid X-Event-Type or Idempotency-Key', 400)
   }
   const text = await decodeText(c.req.raw)
-  if (!text.trim()) return c.text('Empty event', 400)
+  const authenticated = c.get('hookAuthenticated') === true
+  // Unauthenticated or empty body: reachability only. AgentInbox Verify URL runs
+  // before custom headers exist, and may POST a small ping body — never enqueue.
+  if (!authenticated || !text.trim()) {
+    return c.json({ ok: true, verified: true }, 200)
+  }
   if (new TextEncoder().encode(text).length > 32 * 1024) return c.text('Event too large', 413)
   const parentId = c.req.header('X-MuseKnock-Parent')?.toLowerCase()
   // Scope custom idempotency to the named destination; same key may be used in different rooms.

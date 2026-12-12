@@ -74,6 +74,56 @@ test('custom webhook accepts HOOK_TOKEN via X-API-Key or X-Webhook-Token', async
   )
 })
 
+test('custom webhook returns 200 for authenticated empty verify pings', async (t) => {
+  const worker = await startConfiguredWorker()
+  t.after(() => worker.close())
+  const url = new URL('/v1/hooks/custom', worker.url)
+  // AgentInbox Verify URL has no custom headers yet — must still get 200, no enqueue.
+  const noAuth = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '' })
+  assert.equal(noAuth.status, 200)
+  assert.deepEqual(await noAuth.json(), { ok: true, verified: true })
+  const noAuthPing = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{"event":"ping"}',
+  })
+  assert.equal(noAuthPing.status, 200)
+  assert.deepEqual(await noAuthPing.json(), { ok: true, verified: true })
+  assert.deepEqual(await worker.eventTargets(), [])
+  const emptyJson = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer HOOK_TOKEN-test', 'Content-Type': 'application/json' },
+    body: '',
+  })
+  assert.equal(emptyJson.status, 200)
+  assert.deepEqual(await emptyJson.json(), { ok: true, verified: true })
+  const emptyPlain = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer HOOK_TOKEN-test', 'Content-Type': 'text/plain' },
+    body: '   ',
+  })
+  assert.equal(emptyPlain.status, 200)
+})
+
+test('unauthenticated non-empty body does not enqueue; wrong token still 401', async (t) => {
+  const worker = await startConfiguredWorker()
+  t.after(() => worker.close())
+  const url = new URL('/v1/hooks/custom', worker.url)
+  const open = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain', 'Idempotency-Key': 'open-1' },
+    body: 'should-not-queue',
+  })
+  assert.equal(open.status, 200)
+  assert.deepEqual(await worker.eventTargets(), [])
+  const wrong = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer wrong', 'Content-Type': 'text/plain' },
+    body: 'nope',
+  })
+  assert.equal(wrong.status, 401)
+})
+
 test('custom webhook can return HTTP 200 for senders that reject 202', async (t) => {
   const worker = await startConfiguredWorker()
   t.after(() => worker.close())
