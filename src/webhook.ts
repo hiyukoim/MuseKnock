@@ -52,6 +52,11 @@ async function decodeText(request: Request): Promise<string> {
 }
 
 export const customWebhook: Handler<WorkerEnv> = async (c) => {
+  // ?provider=zoho without a token: answer before any body/header validation so
+  // odd verify payloads (content types, headers) can't turn into 4xx.
+  if (c.get('hookAuthenticated') !== true && c.get('openVerify') === true) {
+    return c.json({ ok: true, verified: true, provider: 'open-verify' }, 200)
+  }
   const type = c.req.header('X-Event-Type') ?? 'notification'
   const key = c.req.header('Idempotency-Key') ?? crypto.randomUUID()
   const destinationParams = new URL(c.req.url).searchParams.getAll('destination')

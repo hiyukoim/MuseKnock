@@ -95,8 +95,29 @@ registerProvider(app, 'twilio', twilio)
 registerProvider(app, 'wecom', wecom, ['GET', 'POST'])
 registerProvider(app, 'x', x, ['GET', 'POST'])
 
+// Some verifiers (AgentInbox Verify URL) probe with GET/HEAD/OPTIONS. Only answer
+// when the caller opted in with ?provider=zoho|agentinbox; otherwise keep 404.
+app.on(['GET', 'HEAD', 'OPTIONS'], '/v1/hooks/custom', (c) => {
+  const url = new URL(c.req.url)
+  const provider = url.searchParams.get('provider')?.toLowerCase()
+  console.log('hook-probe', c.req.method, 'provider=' + (provider ?? ''), 'ua=' + (c.req.header('User-Agent') ?? ''))
+  if (!provider || !openVerifyProviders.has(provider)) return c.text('404 Not Found', 404)
+  const challenge = url.searchParams.get('challenge') ?? url.searchParams.get('hub.challenge')
+  if (challenge) return c.text(challenge, 200)
+  return c.json({ ok: true, verified: true, provider: 'open-verify' }, 200)
+})
+
 app.post(
   '/v1/hooks/custom',
+  async (c, next) => {
+    const provider = new URL(c.req.url).searchParams.get('provider')
+    if (provider) {
+      console.log('hook-post', 'provider=' + provider, 'ct=' + (c.req.header('Content-Type') ?? ''),
+        'len=' + (c.req.header('Content-Length') ?? ''), 'auth=' + (c.req.header('Authorization') || c.req.header('X-API-Key') ? 'yes' : 'no'),
+        'ua=' + (c.req.header('User-Agent') ?? ''))
+    }
+    return next()
+  },
   bodyLimit({ maxSize: 32 * 1024 }),
   checkTokenRoles,
   customHookAuth,
@@ -285,8 +306,20 @@ mcp.use(
 mcp.all('/', (c) => handleMcp(c.req.raw, inbox(c.env), c.get('role')))
 app.route('/mcp', mcp)
 
+/** Tolerate `?a=1?b=2` on the custom hook (common copy/paste mistake): extra `?` → `&`. */
+function normalizeHookQuery(request: Request): Request {
+  const raw = request.url
+  const q = raw.indexOf('?')
+  if (q < 0 || raw.indexOf('?', q + 1) < 0) return request
+  const url = new URL(raw)
+  if (!url.pathname.startsWith('/v1/hooks/custom')) return request
+  const fixed = raw.slice(0, q + 1) + raw.slice(q + 1).replaceAll('?', '&')
+  return new Request(fixed, request)
+}
+
 export default {
-  fetch: app.fetch,
+  fetch: (request: Request, env: WorkerEnv['Bindings'], ctx: ExecutionContext) =>
+    app.fetch(normalizeHookQuery(request), env, ctx),
   async scheduled(_controller: ScheduledController, env: WorkerEnv['Bindings']) {
     // Waking the inbox also resumes a held backlog after a configuration-only deployment.
     await inbox(env).pollSources()

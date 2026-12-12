@@ -124,6 +124,18 @@ test('?provider=zoho|agentinbox allows unauthenticated Verify URL without enqueu
   assert.equal((await real.json() as { state: string }).state, 'queued')
 })
 
+test('a stray second ? in the custom hook query is treated as &', async (t) => {
+  const worker = await startConfiguredWorker()
+  t.after(() => worker.close())
+  const res = await fetch(new URL('/v1/hooks/custom?session=same-chat?provider=zoho?http=200', worker.url), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '',
+  })
+  assert.equal(res.status, 200)
+  assert.equal((await res.json() as { verified: boolean }).verified, true)
+})
+
 test('unauthenticated body without provider stays 401; wrong token 401', async (t) => {
   const worker = await startConfiguredWorker()
   t.after(() => worker.close())
