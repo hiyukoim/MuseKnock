@@ -45,5 +45,8 @@
         "description": "Your Muse Gadget SDK token from gadgets.muse.ai. The browser setup uses this Worker secret when minting device credentials."
       }
     }
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2"
   }
 }
