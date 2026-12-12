@@ -74,6 +74,18 @@ test('custom webhook accepts HOOK_TOKEN via X-API-Key or X-Webhook-Token', async
   )
 })
 
+test('custom webhook can return HTTP 200 for senders that reject 202', async (t) => {
+  const worker = await startConfiguredWorker()
+  t.after(() => worker.close())
+  const res = await fetch(new URL('/v1/hooks/custom?http=200', worker.url), {
+    method: 'POST',
+    headers: { Authorization: 'Bearer HOOK_TOKEN-test', 'Content-Type': 'text/plain' },
+    body: 'zoho-style',
+  })
+  assert.equal(res.status, 200)
+  assert.equal((await res.json() as { state: string }).state, 'queued')
+})
+
 test('custom webhook can select a registered destination by name', async (t) => {
   const worker = await startConfiguredWorker()
   t.after(() => worker.close())

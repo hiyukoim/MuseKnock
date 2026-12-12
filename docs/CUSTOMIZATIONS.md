@@ -32,6 +32,22 @@ MCP and other routes still use Bearer only.
 `destination` and `session` together, or repeated/invalid params → `400`.  
 Idempotency keys are scoped: `destination:…` or `session:<id>:…` so the same source key can be used per room.
 
+## HTTP 200 for picky validators
+
+Default success status remains **202** (new) / **200** (duplicate), matching upstream.
+
+Add query **`http=200`** so every successful enqueue returns **200** (body still JSON receipt). Needed when the sender’s URL check accepts only 200 (Zoho Mail outgoing webhooks: save fails unless the validation POST gets 200).
+
+## Zoho Mail outgoing webhook checklist
+
+1. Deploy this fork (auth headers + `http=200` + `session` must be on the live Worker).
+2. URL example:  
+   `https://YOUR-WORKER/v1/hooks/custom?session=<id>&http=200`
+3. Configure a **custom header** with the Worker `HOOK_TOKEN` value:  
+   `X-API-Key: <HOOK_TOKEN>` (or `X-Webhook-Token` / `Authorization: Bearer …` if Zoho allows a space).
+4. Without (3), Zoho’s probe gets **401** and shows the URL as unreachable — the host is up; auth failed.
+5. Zoho signs with `x-hook-secret` / `x-hook-signature` on later deliveries; this Worker does not yet verify those signatures (token auth only).
+
 ## Docs
 
 - English: `README.md` (custom webhook + per-request destination)

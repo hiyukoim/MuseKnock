@@ -105,6 +105,7 @@ unset MUSEKNOCK_ADMIN_TOKEN
 | （なし） | 現在選択中の部屋（上流と同じ） |
 | `?destination=<登録名>` | 設定画面で登録済みの名前付き部屋。未登録は `404` |
 | `?session=<セッションID>` | その部屋ID。受付前に Muse で存在確認（10分キャッシュ）。未発見 `404`、確認失敗 `503`。パネル登録は不要 |
+| `?http=200` | 成功時の応答を **202 ではなく 200** にする（Zoho Mail Outgoing Webhook の URL 検証など） |
 
 `destination` と `session` の同時指定、重複・不正な値は `400` です。同じ `Idempotency-Key` は宛先ごとに別イベントとして扱います。`HOOK_TOKEN` を知る送信元は、確認できる全サイドチャットへ送れる点に注意してください。
 
@@ -114,6 +115,12 @@ curl -X POST "https://YOUR-WORKER/v1/hooks/custom?session=YOUR-SESSION-ID" \
   -H "Content-Type: text/plain" \
   --data-binary "CI からの通知"
 ```
+
+**Zoho Mail の Outgoing Webhook** など、URL検証で **HTTP 200** だけを成功とみなす送信元は、クエリに `http=200` を付けます。
+
+`/v1/hooks/custom?session=YOUR-SESSION-ID&http=200`
+
+あわせて `HOOK_TOKEN` をカスタムヘッダー（`X-API-Key` または `X-Webhook-Token`）で送る必要があります。認証なしのPOSTは `401` になり、Zoho では「到達できない」と表示されます。
 
 フォーク差分の一覧: [docs/CUSTOMIZATIONS.md](docs/CUSTOMIZATIONS.md)。
 

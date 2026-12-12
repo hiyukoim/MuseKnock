@@ -87,5 +87,9 @@ export const customWebhook: Handler<WorkerEnv> = async (c) => {
     c.header('Retry-After', '60')
     return c.text('Source rate limit reached', 429)
   }
-  return c.json(receipt, receipt.duplicate ? 200 : 202)
+  // Upstream uses 202 for new events. Some senders (e.g. Zoho Mail outgoing webhooks)
+  // only accept HTTP 200 when validating the URL — opt in with ?http=200.
+  const prefer200 = new URL(c.req.url).searchParams.get('http') === '200'
+  const status = receipt.duplicate || prefer200 ? 200 : 202
+  return c.json(receipt, status)
 }

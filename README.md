@@ -105,6 +105,7 @@ Upstream MuseKnock posts every custom webhook to the **currently selected** side
 | *(none)* | Active / currently selected side chat (upstream behavior). |
 | `?destination=<registered-name>` | Named side chat already registered in MuseKnock settings. Unknown name → `404`. |
 | `?session=<side-chat-session-id>` | That session ID after Muse verifies the chat exists (10‑minute cache). Not found → `404`; verify failed → `503`. No settings registration required. |
+| `?http=200` | On success, respond with **200** instead of **202** (Zoho Mail outgoing webhook URL check, etc.). |
 
 Do not set both `destination` and `session`. Duplicate or invalid parameters return `400`. The same `Idempotency-Key` is scoped per destination/session so one key can be reused across rooms.
 
@@ -116,6 +117,12 @@ curl -X POST "https://YOUR-WORKER/v1/hooks/custom?session=YOUR-SESSION-ID" \
   -H "Content-Type: text/plain" \
   --data-binary "hello from CI"
 ```
+
+Some providers (notably **Zoho Mail outgoing webhooks**) only accept **HTTP 200** when they validate the URL on save. Add `http=200` to the query:
+
+`/v1/hooks/custom?session=YOUR-SESSION-ID&http=200`
+
+They must also send `HOOK_TOKEN` (Zoho custom header → `X-API-Key` or `X-Webhook-Token`). A bare URL with no auth gets `401` and Zoho will report the address as unreachable.
 
 Fork notes: [docs/CUSTOMIZATIONS.md](docs/CUSTOMIZATIONS.md).
 
