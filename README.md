@@ -118,11 +118,13 @@ curl -X POST "https://YOUR-WORKER/v1/hooks/custom?session=YOUR-SESSION-ID" \
   --data-binary "hello from CI"
 ```
 
-Some providers (notably **Zoho Mail outgoing webhooks**) only accept **HTTP 200** when they validate the URL on save. Add `http=200` to the query:
+Some providers (notably **Zoho Mail / AgentInbox**) only accept **HTTP 200** on URL check, and AgentInbox runs **Verify URL before custom headers**. Use:
 
-`/v1/hooks/custom?session=YOUR-SESSION-ID&http=200`
+`/v1/hooks/custom?provider=zoho&session=YOUR-SESSION-ID&http=200`
 
-They must also send `HOOK_TOKEN` (Zoho custom header → `X-API-Key` or `X-Webhook-Token`). A bare URL with no auth gets `401` and Zoho will report the address as unreachable.
+- `provider=zoho` (or `agentinbox`): unauthenticated verify probe → 200, **does not enqueue**
+- Without `provider` and without a token → **401** (normal)
+- After Verify, set Custom header `X-API-Key: HOOK_TOKEN` so real events enqueue
 
 Fork notes: [docs/CUSTOMIZATIONS.md](docs/CUSTOMIZATIONS.md).
 

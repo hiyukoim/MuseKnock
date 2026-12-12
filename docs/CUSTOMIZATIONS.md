@@ -50,17 +50,27 @@ Add query **`http=200`** so every successful enqueue returns **200** (body still
 
 ### AgentInbox (Zoho Agent Mail) Verify URL
 
-AgentInbox **Verify URL** / deliveries need a **2xx** response ([docs](https://www.zoho.com/agentinbox/help/webhooks.html)).
+AgentInbox **Verify URL** runs **before** custom headers can be set, and needs **2xx** ([docs](https://www.zoho.com/agentinbox/help/webhooks.html)). Default without a token remains **401** (normal).
 
-1. In Create webhook → **Custom headers**, add either:
-   - `Authorization` = `Bearer <HOOK_TOKEN>` (space after Bearer is required), or
-   - `X-API-Key` = `<HOOK_TOKEN>` (no space; after this fork is deployed).
-2. URL example:  
-   `https://muse-knock-webhook.hiyukoim.workers.dev/v1/hooks/custom?session=<id>&http=200`
-3. An **authenticated empty body** POST returns `200 {"ok":true,"verified":true}` and does **not** enqueue a Muse message (so Verify URL can succeed without a payload).
-4. Real events must include a non-empty JSON/text body; those still enqueue as usual.
+**URL for Zoho / AgentInbox** (open verify + room + 200):
 
-Without the custom header, Verify URL fails with **401** and AgentInbox reports the endpoint unreachable.
+```
+https://muse-knock-webhook.hiyukoim.workers.dev/v1/hooks/custom?provider=zoho&session=<SESSION_ID>&http=200
+```
+
+| Query | Effect |
+| --- | --- |
+| `provider=zoho` or `provider=agentinbox` | Unauthenticated probe → **200** `{ok,verified}` and **never enqueues** |
+| (no provider, no token) | **401** (industry default) |
+| token + body | Real event enqueued (after you add Custom headers) |
+
+After Verify succeeds:
+
+1. Add Custom header `X-API-Key: <HOOK_TOKEN>` (or `Authorization: Bearer <HOOK_TOKEN>`).
+2. Create the webhook.
+3. Real mail events need that header — without it they get 200 open-verify and **are not delivered to Muse**.
+
+AgentInbox **Logs** usually appear only **after** the webhook is created; Verify-only failures often leave an empty log list.
 
 ## Docs
 

@@ -23,6 +23,7 @@ export type WorkerEnv = {
   }
   Variables: {
     hookAuthenticated?: boolean
+    openVerify?: boolean
   }
 }
 
@@ -71,9 +72,13 @@ export const customWebhook: Handler<WorkerEnv> = async (c) => {
   }
   const text = await decodeText(c.req.raw)
   const authenticated = c.get('hookAuthenticated') === true
-  // Unauthenticated or empty body: reachability only. AgentInbox Verify URL runs
-  // before custom headers exist, and may POST a small ping body — never enqueue.
-  if (!authenticated || !text.trim()) {
+  const openVerify = c.get('openVerify') === true
+  // Empty body, or ?provider=zoho|agentinbox without token: reachability only, never enqueue.
+  if (!authenticated) {
+    if (openVerify) return c.json({ ok: true, verified: true, provider: 'open-verify' }, 200)
+    return c.text('Unauthorized', 401)
+  }
+  if (!text.trim()) {
     return c.json({ ok: true, verified: true }, 200)
   }
   if (new TextEncoder().encode(text).length > 32 * 1024) return c.text('Event too large', 413)

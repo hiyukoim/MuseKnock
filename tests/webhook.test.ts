@@ -78,18 +78,9 @@ test('custom webhook returns 200 for authenticated empty verify pings', async (t
   const worker = await startConfiguredWorker()
   t.after(() => worker.close())
   const url = new URL('/v1/hooks/custom', worker.url)
-  // AgentInbox Verify URL has no custom headers yet — must still get 200, no enqueue.
+  // Default: no token → 401 (industry standard).
   const noAuth = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '' })
-  assert.equal(noAuth.status, 200)
-  assert.deepEqual(await noAuth.json(), { ok: true, verified: true })
-  const noAuthPing = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{"event":"ping"}',
-  })
-  assert.equal(noAuthPing.status, 200)
-  assert.deepEqual(await noAuthPing.json(), { ok: true, verified: true })
-  assert.deepEqual(await worker.eventTargets(), [])
+  assert.equal(noAuth.status, 401)
   const emptyJson = await fetch(url, {
     method: 'POST',
     headers: { Authorization: 'Bearer HOOK_TOKEN-test', 'Content-Type': 'application/json' },
@@ -105,7 +96,35 @@ test('custom webhook returns 200 for authenticated empty verify pings', async (t
   assert.equal(emptyPlain.status, 200)
 })
 
-test('unauthenticated non-empty body does not enqueue; wrong token still 401', async (t) => {
+test('?provider=zoho|agentinbox allows unauthenticated Verify URL without enqueue', async (t) => {
+  const worker = await startConfiguredWorker()
+  t.after(() => worker.close())
+  const zoho = new URL('/v1/hooks/custom?provider=zoho&session=same-chat&http=200', worker.url)
+  const empty = await fetch(zoho, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '' })
+  assert.equal(empty.status, 200)
+  assert.equal((await empty.json() as { verified: boolean }).verified, true)
+  const ping = await fetch(zoho, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{"event":"ping"}',
+  })
+  assert.equal(ping.status, 200)
+  assert.deepEqual(await worker.eventTargets(), [])
+  // Real delivery still needs token even with provider=zoho.
+  const real = await fetch(zoho, {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer HOOK_TOKEN-test',
+      'Content-Type': 'text/plain',
+      'Idempotency-Key': 'zoho-real-1',
+    },
+    body: 'new mail',
+  })
+  assert.equal(real.status, 200)
+  assert.equal((await real.json() as { state: string }).state, 'queued')
+})
+
+test('unauthenticated body without provider stays 401; wrong token 401', async (t) => {
   const worker = await startConfiguredWorker()
   t.after(() => worker.close())
   const url = new URL('/v1/hooks/custom', worker.url)
@@ -114,7 +133,7 @@ test('unauthenticated non-empty body does not enqueue; wrong token still 401', a
     headers: { 'Content-Type': 'text/plain', 'Idempotency-Key': 'open-1' },
     body: 'should-not-queue',
   })
-  assert.equal(open.status, 200)
+  assert.equal(open.status, 401)
   assert.deepEqual(await worker.eventTargets(), [])
   const wrong = await fetch(url, {
     method: 'POST',

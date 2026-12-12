@@ -28,6 +28,8 @@ const matches = (token: string, secret: string | undefined) =>
 
 /** HOOK_TOKEN for /v1/hooks/custom: Bearer, or space-free X-API-Key / X-Webhook-Token. */
 const BEARER_TOKEN = /^[A-Za-z0-9._~+/-]+=*$/
+/** Opt-in open verify for senders that probe before custom headers (AgentInbox). */
+const openVerifyProviders = new Set(['zoho', 'agentinbox'])
 const customHookAuth: MiddlewareHandler<WorkerEnv> = async (c, next) => {
   const secret = c.env.HOOK_TOKEN
   const authorization = c.req.header('Authorization')
@@ -48,12 +50,17 @@ const customHookAuth: MiddlewareHandler<WorkerEnv> = async (c, next) => {
     const value = c.req.header(name)?.trim()
     if (value) candidates.push(value)
   }
-  // AgentInbox "Verify URL" runs before custom headers can be set. Accept the
-  // probe with 200 and never enqueue (see customWebhook). Real deliveries still
-  // need a valid token when they carry a non-empty body.
   if (candidates.length === 0) {
-    c.set('hookAuthenticated', false)
-    return next()
+    // Industry default: 401. Opt-in ?provider=zoho|agentinbox for Verify-URL-before-headers.
+    const provider = new URL(c.req.url).searchParams.get('provider')?.toLowerCase()
+    if (provider && openVerifyProviders.has(provider)) {
+      c.set('hookAuthenticated', false)
+      c.set('openVerify', true)
+      return next()
+    }
+    return c.text('Unauthorized', 401, {
+      'WWW-Authenticate': 'Bearer realm="", ApiKey, WebhookToken',
+    })
   }
   let ok = false
   for (const token of candidates) {
@@ -68,6 +75,7 @@ const customHookAuth: MiddlewareHandler<WorkerEnv> = async (c, next) => {
     })
   }
   c.set('hookAuthenticated', true)
+  c.set('openVerify', false)
   return next()
 }
 

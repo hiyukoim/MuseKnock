@@ -116,11 +116,13 @@ curl -X POST "https://YOUR-WORKER/v1/hooks/custom?session=YOUR-SESSION-ID" \
   --data-binary "CI からの通知"
 ```
 
-**Zoho Mail の Outgoing Webhook** など、URL検証で **HTTP 200** だけを成功とみなす送信元は、クエリに `http=200` を付けます。
+**Zoho / AgentInbox** 向け（Verify がヘッダーより先・200必須）:
 
-`/v1/hooks/custom?session=YOUR-SESSION-ID&http=200`
+`/v1/hooks/custom?provider=zoho&session=YOUR-SESSION-ID&http=200`
 
-あわせて `HOOK_TOKEN` をカスタムヘッダー（`X-API-Key` または `X-Webhook-Token`）で送る必要があります。認証なしのPOSTは `401` になり、Zoho では「到達できない」と表示されます。
+- `provider=zoho`（または `agentinbox`）: 認証なしの到達確認は **200**（**キューしない**）
+- `provider` なし・トークンなし → **401**（通常どおり）
+- Verify 成功後、Custom header に `X-API-Key: HOOK_TOKEN` を付けて本番イベントを通す
 
 フォーク差分の一覧: [docs/CUSTOMIZATIONS.md](docs/CUSTOMIZATIONS.md)。
 
