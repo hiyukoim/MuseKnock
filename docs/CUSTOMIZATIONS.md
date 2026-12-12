@@ -48,6 +48,20 @@ Add query **`http=200`** so every successful enqueue returns **200** (body still
 4. Without (3), Zoho’s probe gets **401** and shows the URL as unreachable — the host is up; auth failed.
 5. Zoho signs with `x-hook-secret` / `x-hook-signature` on later deliveries; this Worker does not yet verify those signatures (token auth only).
 
+### AgentInbox (Zoho Agent Mail) Verify URL
+
+AgentInbox **Verify URL** / deliveries need a **2xx** response ([docs](https://www.zoho.com/agentinbox/help/webhooks.html)).
+
+1. In Create webhook → **Custom headers**, add either:
+   - `Authorization` = `Bearer <HOOK_TOKEN>` (space after Bearer is required), or
+   - `X-API-Key` = `<HOOK_TOKEN>` (no space; after this fork is deployed).
+2. URL example:  
+   `https://muse-knock-webhook.hiyukoim.workers.dev/v1/hooks/custom?session=<id>&http=200`
+3. An **authenticated empty body** POST returns `200 {"ok":true,"verified":true}` and does **not** enqueue a Muse message (so Verify URL can succeed without a payload).
+4. Real events must include a non-empty JSON/text body; those still enqueue as usual.
+
+Without the custom header, Verify URL fails with **401** and AgentInbox reports the endpoint unreachable.
+
 ## Docs
 
 - English: `README.md` (custom webhook + per-request destination)
