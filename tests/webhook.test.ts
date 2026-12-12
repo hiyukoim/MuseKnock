@@ -111,7 +111,7 @@ test('?provider=zoho|agentinbox allows unauthenticated Verify URL without enqueu
   assert.equal(ping.status, 200)
   assert.deepEqual(await worker.eventTargets(), [])
   // Real delivery still needs token even with provider=zoho.
-  const real = await fetch(zoho, {
+  const real = await fetch(new URL('/v1/hooks/custom?provider=zoho&http=200', worker.url), {
     method: 'POST',
     headers: {
       Authorization: 'Bearer HOOK_TOKEN-test',
